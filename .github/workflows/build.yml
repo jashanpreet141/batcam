@@ -1,0 +1,115 @@
+name: Build batcam IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: batcam-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        id: build
+        run: |
+          set -o pipefail
+          VERSION="0.1.${{ github.run_number }}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          xcodebuild \
+            -project batcam.xcodeproj \
+            -scheme batcam \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            build 2>&1 | tee build.log
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          grep -n -E "error:|fatal error:|The following build commands failed" build.log | head -80 || true
+          tail -60 build.log || true
+
+      - name: Package unsigned IPA
+        id: package
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          echo "app=$APP_PATH"
+          test -d "$APP_PATH"
+          rm -rf Payload batcam.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/batcam.app
+          zip -qry batcam.ipa Payload
+          SIZE=$(stat -f%z batcam.ipa)
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          ls -lh batcam.ipa
+          echo "IPA size: $SIZE bytes"
+
+      - name: Publish latest GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest batcam.ipa \
+            --title "batcam latest" \
+            --notes "Automated build ${{ github.run_number }} (v${{ steps.build.outputs.version }}) from ${{ github.sha }}." \
+            --latest
+
+      - name: Update SideStore source
+        env:
+          IPA_SIZE: ${{ steps.package.outputs.size }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime
+          with open("source.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          app = data["apps"][0]
+          app["version"] = os.environ["VERSION"]
+          app["versionDate"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          app["size"] = int(os.environ["IPA_SIZE"])
+          with open("source.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source.json
+          if git diff --cached --quiet; then
+            echo "No source.json changes"
+          else
+            git commit -m "Update SideStore source for v${VERSION} [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: batcam-ipa-${{ github.run_number }}
+          path: batcam.ipa
+          if-no-files-found: error

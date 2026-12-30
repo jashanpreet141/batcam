@@ -1,0 +1,58 @@
+name: batcam
+options:
+  bundleIdPrefix: com.jashanpreet141
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  batcam:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: batcam
+        excludes:
+          - Info.plist
+    info:
+      path: batcam/Info.plist
+      properties:
+        CFBundleDisplayName: batcam
+        CFBundleName: batcam
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundlePackageType: APPL
+        NSHumanReadableCopyright: "batcam — open source under the MIT License."
+        NSCameraUsageDescription: batcam needs the camera for manual photos and video.
+        NSMicrophoneUsageDescription: batcam records audio alongside video.
+        NSPhotoLibraryAddUsageDescription: batcam saves your captures to your photo library.
+        NSPhotoLibraryUsageDescription: batcam saves captures to your photo library.
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jashanpreet141.batcam
+        PRODUCT_NAME: batcam
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
