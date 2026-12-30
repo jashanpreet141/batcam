@@ -100,7 +100,7 @@ enum CapabilityProbe {
         .builtInTrueDepthCamera
     ]
 
-    static func generate() -> CapabilityReport {
+    static func generate(systemName: String, systemVersion: String) -> CapabilityReport {
         let discovery = AVCaptureDevice.DiscoverySession(
             deviceTypes: discoveryTypes,
             mediaType: .video,
@@ -121,8 +121,8 @@ enum CapabilityProbe {
             schemaVersion: 1,
             generatedAt: Date(),
             deviceModel: machineIdentifier(),
-            systemName: UIDevice.current.systemName,
-            systemVersion: UIDevice.current.systemVersion,
+            systemName: systemName,
+            systemVersion: systemVersion,
             appVersion: version,
             appBuild: build,
             thermalState: thermalStateName(ProcessInfo.processInfo.thermalState),

@@ -3,6 +3,7 @@ import Combine
 import Photos
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Owns the capture session and all manual camera state for batcam.
 ///
@@ -382,7 +383,7 @@ final class CameraController: NSObject, ObservableObject {
             device.exposureMode = .continuousAutoExposure
             let low = device.minExposureTargetBias
             let high = max(low, device.maxExposureTargetBias)
-            device.setExposureTargetBias(0.0.batClamped(to: low...high), completionHandler: nil)
+            device.setExposureTargetBias(Float(0).batClamped(to: low...high), completionHandler: nil)
         }
 
         if device.isFocusModeSupported(.continuousAutoFocus) {
@@ -959,6 +960,14 @@ final class CameraController: NSObject, ObservableObject {
                 let request = PHAssetCreationRequest.forAsset()
                 let options = PHAssetResourceCreationOptions()
                 options.originalFilename = name
+                switch file.fileExtension.lowercased() {
+                case "dng":
+                    options.uniformTypeIdentifier = UTType.dng.identifier
+                case "heic":
+                    options.uniformTypeIdentifier = UTType.heic.identifier
+                default:
+                    options.uniformTypeIdentifier = UTType.jpeg.identifier
+                }
                 request.addResource(with: .photo, data: file.data, options: options)
             }
         } completionHandler: { success, error in
@@ -983,8 +992,11 @@ final class CameraController: NSObject, ObservableObject {
     func runProbe() {
         guard !isProbing else { return }
         isProbing = true
+        // UIDevice is main-actor bound; read it here before hopping off the main thread.
+        let systemName = UIDevice.current.systemName
+        let systemVersion = UIDevice.current.systemVersion
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let report = CapabilityProbe.generate()
+            let report = CapabilityProbe.generate(systemName: systemName, systemVersion: systemVersion)
             var fileURL: URL?
             if let data = CapabilityProbe.encode(report),
                let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
