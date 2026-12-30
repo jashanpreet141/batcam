@@ -10,7 +10,9 @@ permissions:
 
 concurrency:
   group: batcam-build-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel mid-release: a cancelled run between deleting and recreating
+  # the `latest` release would leave the SideStore download URL 404.
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -104,6 +106,7 @@ jobs:
             echo "No source.json changes"
           else
             git commit -m "Update SideStore source for v${VERSION} [skip ci]"
+            git pull --rebase origin main
             git push origin HEAD:main
           fi
 
