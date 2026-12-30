@@ -1035,7 +1035,7 @@ final class CameraController: NSObject, ObservableObject {
                 let ext = file.fileExtension.lowercased()
                 let isRaw = ext == "dng"
                 if isRaw {
-                    options.uniformTypeIdentifier = UTType.dng.identifier
+                    options.uniformTypeIdentifier = UTType(filenameExtension: ext)?.identifier
                 } else if ext == "heic" {
                     options.uniformTypeIdentifier = UTType.heic.identifier
                 } else {
