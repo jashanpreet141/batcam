@@ -48,6 +48,7 @@ struct CameraDeviceReport: Codable, Identifiable {
     let customExposureSupported: Bool
     let lockedFocusSupported: Bool
     let lockedWhiteBalanceSupported: Bool
+    let inputAttached: Bool
     let rawSupported: Bool
     let rawPixelFormats: [String]
     let photoCodecTypes: [String]
@@ -62,6 +63,9 @@ struct CameraDeviceReport: Codable, Identifiable {
 
     var flagsLine: String {
         var flags: [String] = []
+        if !inputAttached {
+            flags.append("PROBE COULD NOT ATTACH THIS DEVICE")
+        }
         flags.append(customExposureSupported ? "manual exposure" : "no manual exposure")
         flags.append(lockedFocusSupported ? "manual focus" : "no manual focus")
         flags.append(lockedWhiteBalanceSupported ? "manual WB" : "no manual WB")
@@ -100,7 +104,7 @@ enum CapabilityProbe {
         .builtInTrueDepthCamera
     ]
 
-    static func generate(systemName: String, systemVersion: String) -> CapabilityReport {
+    static func generate(systemName: String, systemVersion: String, deviceModel: String) -> CapabilityReport {
         let discovery = AVCaptureDevice.DiscoverySession(
             deviceTypes: discoveryTypes,
             mediaType: .video,
@@ -120,7 +124,7 @@ enum CapabilityProbe {
         return CapabilityReport(
             schemaVersion: 1,
             generatedAt: Date(),
-            deviceModel: machineIdentifier(),
+            deviceModel: deviceModel,
             systemName: systemName,
             systemVersion: systemVersion,
             appVersion: version,
@@ -168,7 +172,6 @@ enum CapabilityProbe {
         }
 
         session.commitConfiguration()
-        _ = inputAdded
 
         var rawFormats: [String] = []
         var photoCodecs: [String] = []
@@ -225,6 +228,7 @@ enum CapabilityProbe {
             customExposureSupported: device.isExposureModeSupported(.custom),
             lockedFocusSupported: device.isLockingFocusWithCustomLensPositionSupported,
             lockedWhiteBalanceSupported: device.isLockingWhiteBalanceWithCustomDeviceGainsSupported,
+            inputAttached: inputAdded,
             rawSupported: !rawFormats.isEmpty,
             rawPixelFormats: rawFormats,
             photoCodecTypes: photoCodecs,
@@ -296,6 +300,6 @@ enum CapabilityProbe {
             guard let value = child.value as? Int8, value != 0 else { break }
             identifier.append(Character(UnicodeScalar(UInt8(value))))
         }
-        return identifier.isEmpty ? UIDevice.current.model : identifier
+        return identifier.isEmpty ? "iPhone" : identifier
     }
 }

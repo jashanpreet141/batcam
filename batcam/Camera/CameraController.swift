@@ -27,6 +27,8 @@ final class CameraController: NSObject, ObservableObject {
     private var captureDelegates: [Int64: PhotoCaptureDelegate] = [:]
     private var meterTimer: Timer?
     private var currentVideoOrientation: AVCaptureVideoOrientation = .landscapeRight
+    private let photosQueue = DispatchQueue(label: "com.jashanpreet141.batcam.photos", qos: .utility)
+    private var lensRequestID = 0
 
     // MARK: Published UI state
 
@@ -91,6 +93,9 @@ final class CameraController: NSObject, ObservableObject {
         }
         return formats
     }
+
+    /// Bayer RAW capture requires the device video zoom factor to be 1.0.
+    var rawFormatSelected: Bool { photoFormat == .raw || photoFormat == .rawPlusJpeg }
 
     var probeJSONString: String {
         guard let report = probeReport else { return "" }
@@ -180,7 +185,6 @@ final class CameraController: NSObject, ObservableObject {
     }
 
     func restartSession() {
-        interruptionMessage = nil
         sessionQueue.async { [weak self] in
             guard let self, self.configured else { return }
             if !self.session.isRunning {
@@ -190,6 +194,12 @@ final class CameraController: NSObject, ObservableObject {
             DispatchQueue.main.async {
                 self.isSessionRunning = running
                 self.isStarting = false
+                if running {
+                    self.interruptionMessage = nil
+                    self.errorMessage = nil
+                } else {
+                    self.errorMessage = "The camera could not start. Close any other camera app, then try again."
+                }
             }
         }
     }
@@ -238,7 +248,11 @@ final class CameraController: NSObject, ObservableObject {
             self.isSessionRunning = running
             self.isStarting = false
             if running {
+                self.errorMessage = nil
+                self.interruptionMessage = nil
                 self.startMeterTimerIfNeeded()
+            } else {
+                self.errorMessage = "The camera could not start. Close any other camera app, then try again."
             }
         }
         refreshPhotoCapabilitiesOnQueue()
@@ -512,15 +526,18 @@ final class CameraController: NSObject, ObservableObject {
         let oldKind = selectedLensKind
         selectedLensKind = kind
         lensAperture = option.aperture
+        lensRequestID &+= 1
+        let requestID = lensRequestID
         sessionQueue.async { [weak self] in
-            self?.switchLensOnQueue(option: option, oldKind: oldKind)
+            self?.switchLensOnQueue(option: option, oldKind: oldKind, requestID: requestID)
         }
     }
 
-    private func switchLensOnQueue(option: LensOption, oldKind: LensKind) {
+    private func switchLensOnQueue(option: LensOption, oldKind: LensKind, requestID: Int) {
         let oldInput = activeInput
         guard let newInput = try? AVCaptureDeviceInput(device: option.device) else {
             DispatchQueue.main.async {
+                guard self.lensRequestID == requestID else { return }
                 self.selectedLensKind = oldKind
                 if let old = self.lensOptions.first(where: { $0.kind == oldKind }) {
                     self.lensAperture = old.aperture
@@ -540,6 +557,7 @@ final class CameraController: NSObject, ObservableObject {
             }
             session.commitConfiguration()
             DispatchQueue.main.async {
+                guard self.lensRequestID == requestID else { return }
                 self.selectedLensKind = oldKind
                 if let old = self.lensOptions.first(where: { $0.kind == oldKind }) {
                     self.lensAperture = old.aperture
@@ -563,21 +581,27 @@ final class CameraController: NSObject, ObservableObject {
         let maxZoomValue = max(1.0, Double(device.maxAvailableVideoZoomFactor))
         let lensPosition = Double(device.lensPosition).batClamped(to: 0...1)
 
+        // Apply the latest hardware state even if a newer tap arrived meanwhile:
+        // a newer failure rolls back on top of this, and a newer success overwrites it.
         DispatchQueue.main.async {
+            self.selectedLensKind = option.kind
             self.lensAperture = option.aperture
             self.isoRange = iRange
             self.shutterRange = sRange
             self.maxZoom = maxZoomValue
             self.iso = self.iso.batClamped(to: iRange)
             self.shutterSeconds = self.shutterSeconds.batClamped(to: sRange)
+            // Each physical lens has its own focus mechanism: start the new lens in AF.
             self.zoom = 1.0
+            self.focusMode = .auto
+            self.focusSlider = lensPosition
             self.displayFocus = lensPosition
-            if self.focusMode == .auto {
-                self.focusSlider = lensPosition
-            }
             self.reapplyAllModes()
         }
         refreshPhotoCapabilitiesOnQueue()
+        sessionQueue.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.refreshPhotoCapabilitiesOnQueue()
+        }
     }
 
     // MARK: Manual control setters (UI / main thread)
@@ -640,9 +664,19 @@ final class CameraController: NSObject, ObservableObject {
     func setFocusMode(_ mode: FocusModeOption) {
         focusMode = mode
         if mode == .manual {
-            let position = Float(focusSlider)
+            // Seed from the live lens position so switching AF -> MF does not jump focus.
+            let fallback = Float(displayFocus.batClamped(to: 0...1))
+            focusSlider = Double(fallback)
             sessionQueue.async { [weak self] in
-                self?.applyFocusOnQueue(manual: true, position: position)
+                guard let self else { return }
+                let devicePosition = self.activeDevice?.lensPosition ?? fallback
+                let live = devicePosition.batClamped(to: 0...1)
+                self.applyFocusOnQueue(manual: true, position: live)
+                DispatchQueue.main.async {
+                    guard self.focusMode == .manual else { return }
+                    self.focusSlider = Double(live)
+                    self.displayFocus = Double(live)
+                }
             }
         } else {
             sessionQueue.async { [weak self] in
@@ -711,7 +745,11 @@ final class CameraController: NSObject, ObservableObject {
 
     func setZoom(_ value: Double) {
         let upper = max(1.0, maxZoom)
-        let clamped = value.batClamped(to: 1.0...upper)
+        var clamped = value.batClamped(to: 1.0...upper)
+        // Bayer RAW is only legal at exactly 1.0x zoom on the capture device.
+        if rawFormatSelected {
+            clamped = 1.0
+        }
         zoom = clamped
         sessionQueue.async { [weak self] in
             self?.applyZoomOnQueue(CGFloat(clamped))
@@ -721,6 +759,10 @@ final class CameraController: NSObject, ObservableObject {
     func setPhotoFormat(_ format: PhotoFormatOption) {
         guard availablePhotoFormats.contains(format) else { return }
         photoFormat = format
+        if (format == .raw || format == .rawPlusJpeg), zoom > 1.0 {
+            setZoom(1.0)
+            showToast("RAW captures at 1.0× zoom — zoom reset.")
+        }
     }
 
     func updateVideoOrientation(_ orientation: AVCaptureVideoOrientation) {
@@ -783,6 +825,15 @@ final class CameraController: NSObject, ObservableObject {
         }
     }
 
+    /// Only trust a RAW pixel format the photo output currently advertises.
+    private func validatedRawPixelFormat() -> OSType? {
+        let available = photoOutput.availableRawPhotoPixelFormatTypes
+        if let cached = rawPixelFormatCache, available.contains(cached) {
+            return cached
+        }
+        return rawPixelFormat()
+    }
+
     private func refreshPhotoCapabilitiesOnQueue() {
         let rawFormat = rawPixelFormat()
         rawPixelFormatCache = rawFormat
@@ -815,10 +866,21 @@ final class CameraController: NSObject, ObservableObject {
             return
         }
 
-        let rawType = rawPixelFormatCache ?? rawPixelFormat()
+        let rawType = validatedRawPixelFormat()
 
         if format == .raw && rawType == nil {
             failCaptureOnQueue("RAW capture is not available on this lens.")
+            return
+        }
+        if format == .rawPlusJpeg && rawType == nil {
+            failCaptureOnQueue("RAW is not available on this lens. Pick HEIC or switch lenses.")
+            return
+        }
+
+        let requestsRaw = rawType != nil && (format == .raw || format == .rawPlusJpeg)
+        if requestsRaw, let device = activeDevice, abs(device.videoZoomFactor - 1.0) > 0.01 {
+            // AVCapturePhotoOutput raises NSInvalidArgumentException for Bayer RAW at zoom != 1.0.
+            failCaptureOnQueue("RAW needs 1.0× zoom. Zoom out or switch to HEIC.")
             return
         }
 
@@ -852,7 +914,8 @@ final class CameraController: NSObject, ObservableObject {
         }
 
         settings.flashMode = .off
-        settings.photoQualityPrioritization = preserveManual ? .speed : .quality
+        // Bayer RAW requires .speed, and manual locks are only honored at .speed.
+        settings.photoQualityPrioritization = (requestsRaw || preserveManual) ? .speed : .quality
 
         if let connection = photoOutput.connection(with: .video), connection.isVideoOrientationSupported {
             connection.videoOrientation = orientation
@@ -885,7 +948,7 @@ final class CameraController: NSObject, ObservableObject {
 
             self.saveQueue.async { [weak self] in
                 guard let self else { return }
-                let outcome = self.persist(result: result)
+                let outcome = self.writeCaptureToFiles(result: result)
                 DispatchQueue.main.async {
                     self.isCapturing = false
                     if let message = outcome.message {
@@ -894,16 +957,25 @@ final class CameraController: NSObject, ObservableObject {
                         self.showToast("Capture failed: \(outcome.error ?? "could not save")")
                     }
                 }
+                guard let names = outcome.names, !names.isEmpty else { return }
+                let files = result.files
+                // Photos runs on its own queue so the shutter is never blocked by
+                // the permission prompt or by library processing.
+                self.photosQueue.async { [weak self] in
+                    self?.saveCaptureToPhotos(files: files, names: names)
+                }
             }
         }
     }
 
     // MARK: Saving
 
-    private func persist(result: PhotoCaptureResult) -> (message: String?, error: String?) {
+    private func writeCaptureToFiles(
+        result: PhotoCaptureResult
+    ) -> (message: String?, error: String?, names: [String]?) {
         let fm = FileManager.default
         guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            return (nil, "Documents folder is unavailable.")
+            return (nil, "Documents folder is unavailable.", nil)
         }
         let shotsDirectory = docs.appendingPathComponent("Shots", isDirectory: true)
 
@@ -923,68 +995,80 @@ final class CameraController: NSObject, ObservableObject {
                 names.append(name)
             }
 
-            let photosError = saveToPhotos(files: result.files, names: names)
             let labels = result.files.map(\.label).joined(separator: "+")
             var message = "Saved \(labels) → Files"
-            if let photosError {
-                message += " (Photos: \(photosError))"
-            } else {
-                message += " + Photos"
-            }
             if let captureError = result.error {
                 message += " · \(captureError)"
             }
-            return (message, nil)
+            return (message, nil, names)
         } catch {
-            return (nil, error.localizedDescription)
+            return (nil, error.localizedDescription, nil)
         }
     }
 
-    private func saveToPhotos(files: [CapturedFile], names: [String]) -> String? {
+    /// Saves the capture to Photos off the capture path. RAW+JPEG pairs are added
+    /// to one asset (JPEG as `.photo`, DNG as `.alternatePhoto`).
+    private func saveCaptureToPhotos(files: [CapturedFile], names: [String]) {
         let authSemaphore = DispatchSemaphore(value: 0)
-        var authStatus: PHAuthorizationStatus = .notDetermined
+        let authBox = BatBox<PHAuthorizationStatus>(.notDetermined)
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            authStatus = status
+            authBox.set(status)
             authSemaphore.signal()
         }
-        _ = authSemaphore.wait(timeout: .now() + 90)
-
+        if authSemaphore.wait(timeout: .now() + 300) == .timedOut {
+            toastFromPhotos("Files ✓ · Photos: permission prompt unanswered")
+            return
+        }
+        let authStatus = authBox.get()
         guard authStatus == .authorized || authStatus == .limited else {
-            return "access denied"
+            toastFromPhotos("Files ✓ · Photos: access denied")
+            return
         }
 
         let saveSemaphore = DispatchSemaphore(value: 0)
-        var saveError: Error?
+        let saveBox = BatBox<(success: Bool, error: String?)>((false, nil))
         PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
             for (file, name) in zip(files, names) {
-                let request = PHAssetCreationRequest.forAsset()
                 let options = PHAssetResourceCreationOptions()
                 options.originalFilename = name
-                switch file.fileExtension.lowercased() {
-                case "dng":
+                let ext = file.fileExtension.lowercased()
+                let isRaw = ext == "dng"
+                if isRaw {
                     options.uniformTypeIdentifier = UTType.dng.identifier
-                case "heic":
+                } else if ext == "heic" {
                     options.uniformTypeIdentifier = UTType.heic.identifier
-                default:
+                } else {
                     options.uniformTypeIdentifier = UTType.jpeg.identifier
                 }
-                request.addResource(with: .photo, data: file.data, options: options)
+                let resourceType: PHAssetResourceType = (isRaw && files.count > 1) ? .alternatePhoto : .photo
+                request.addResource(with: resourceType, data: file.data, options: options)
             }
         } completionHandler: { success, error in
-            if !success {
-                saveError = error ?? NSError(
-                    domain: "batcam.photos",
-                    code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "Photo library rejected the save."]
-                )
+            if success {
+                saveBox.set((true, nil))
+            } else {
+                let detail = error?.localizedDescription ?? "photo library rejected the save"
+                saveBox.set((false, detail))
             }
             saveSemaphore.signal()
         }
-        let waitResult = saveSemaphore.wait(timeout: .now() + 180)
-        if waitResult == .timedOut {
-            return "save timed out"
+        if saveSemaphore.wait(timeout: .now() + 300) == .timedOut {
+            toastFromPhotos("Files ✓ · Photos: save timed out")
+            return
         }
-        return saveError?.localizedDescription
+        let outcome = saveBox.get()
+        if outcome.success {
+            toastFromPhotos("Saved to Photos ✓")
+        } else {
+            toastFromPhotos("Files ✓ · Photos: \(outcome.error ?? "failed")")
+        }
+    }
+
+    private func toastFromPhotos(_ text: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.showToast(text)
+        }
     }
 
     // MARK: Capability probe
@@ -995,8 +1079,14 @@ final class CameraController: NSObject, ObservableObject {
         // UIDevice is main-actor bound; read it here before hopping off the main thread.
         let systemName = UIDevice.current.systemName
         let systemVersion = UIDevice.current.systemVersion
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let report = CapabilityProbe.generate(systemName: systemName, systemVersion: systemVersion)
+        let deviceModel = CapabilityProbe.machineIdentifier()
+        // Run on sessionQueue so probing is serialized with live-session configuration.
+        sessionQueue.async { [weak self] in
+            let report = CapabilityProbe.generate(
+                systemName: systemName,
+                systemVersion: systemVersion,
+                deviceModel: deviceModel
+            )
             var fileURL: URL?
             if let data = CapabilityProbe.encode(report),
                let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -1065,15 +1155,20 @@ final class CameraController: NSObject, ObservableObject {
     }
 
     @objc private func sessionInterruptionEnded(_ note: Notification) {
-        DispatchQueue.main.async {
-            self.interruptionMessage = nil
-        }
         sessionQueue.async { [weak self] in
-            guard let self, self.configured, !self.session.isRunning else { return }
-            self.session.startRunning()
+            guard let self, self.configured else { return }
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
             let running = self.session.isRunning
             DispatchQueue.main.async {
                 self.isSessionRunning = running
+                if running {
+                    self.interruptionMessage = nil
+                    self.errorMessage = nil
+                } else {
+                    self.errorMessage = "The camera could not start. Close any other camera app, then try again."
+                }
             }
         }
     }
@@ -1089,14 +1184,44 @@ final class CameraController: NSObject, ObservableObject {
                 let running = self.session.isRunning
                 DispatchQueue.main.async {
                     self.isSessionRunning = running
-                    self.showToast("Camera services restarted.")
+                    if running {
+                        self.interruptionMessage = nil
+                        self.showToast("Camera services restarted.")
+                    } else {
+                        self.errorMessage = "The camera could not restart. Tap Try Again."
+                    }
                 }
             }
         } else {
             let message = error?.localizedDescription ?? "Camera runtime error."
             DispatchQueue.main.async {
                 self.interruptionMessage = message
+                if !self.isSessionRunning {
+                    self.errorMessage = message
+                }
             }
         }
+    }
+}
+
+/// Small lock-protected box so values can cross queues without captured `var`s.
+private final class BatBox<T> {
+    private let lock = NSLock()
+    private var value: T
+
+    init(_ value: T) {
+        self.value = value
+    }
+
+    func get() -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ newValue: T) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
     }
 }

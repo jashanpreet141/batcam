@@ -10,18 +10,28 @@
     {
       "name": "batcam",
       "bundleIdentifier": "com.jashanpreet141.batcam",
-      "developerName": "batcam",
+      "developerName": "jashanpreet141",
       "subtitle": "Manual camera for iPhone X",
       "localizedDescription": "Telephoto-first manual camera for iPhone X. Full manual ISO, shutter, focus and white balance, DNG RAW + HEIC/JPEG capture, live readouts, and a capability probe that reports exactly what your camera supports. Built with AVFoundation for iOS 16.0+; free and open source.",
       "iconURL": "https://raw.githubusercontent.com/jashanpreet141/batcam/main/assets/icon.png",
       "tintColor": "#D7FF3F",
-      "category": "photo",
-      "screenshots": [],
+      "screenshotURLs": [],
       "version": "0.1.0",
       "versionDate": "2026-12-30T00:00:00Z",
+      "versionDescription": "Initial release: tele-first manual camera, DNG RAW + HEIC/JPEG stills, manual exposure/focus/white balance, capability probe.",
       "size": 1,
       "downloadURL": "https://github.com/jashanpreet141/batcam/releases/download/latest/batcam.ipa",
-      "beta": false
+      "beta": false,
+      "versions": [
+        {
+          "version": "0.1.0",
+          "date": "2026-12-30T00:00:00Z",
+          "downloadURL": "https://github.com/jashanpreet141/batcam/releases/download/latest/batcam.ipa",
+          "size": 1,
+          "minOSVersion": "16.0",
+          "localizedDescription": "Initial release: tele-first manual camera, DNG RAW + HEIC/JPEG stills, manual exposure/focus/white balance, capability probe."
+        }
+      ]
     }
   ]
 }

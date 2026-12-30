@@ -253,10 +253,19 @@ struct ControlPanel: View {
 
             BatSlider(
                 title: "ZOOM",
-                valueText: Formatting.zoom(controller.zoom),
+                valueText: controller.rawFormatSelected ? "1.0× · RAW LOCK" : Formatting.zoom(controller.zoom),
                 value: zoomBinding,
                 range: 1.0...max(controller.maxZoom, 1.0001)
             )
+            .disabled(controller.rawFormatSelected)
+            .opacity(controller.rawFormatSelected ? 0.55 : 1.0)
+
+            if controller.rawFormatSelected {
+                Text("Bayer RAW is captured at 1.0× only (iPhone X hardware rule). Pick HEIC to use digital zoom.")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(BatTheme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             HStack(spacing: 6) {
                 Image(systemName: "camera.aperture")

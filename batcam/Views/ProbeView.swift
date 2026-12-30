@@ -146,7 +146,7 @@ struct ProbeView: View {
                 statChip("APPLE LOG", "UNSUPPORTED ON iPHONE X")
             }
 
-            Text("Expected on iPhone X: 8-bit 4:2:0 video formats (420f/420v), DNG RAW stills, fixed aperture, no Apple Log or ProRes. If the report differs, the JSON tells us exactly what to adapt.")
+            Text("Expected on iPhone X: DNG RAW stills, fixed aperture, 8-bit 4:2:0 video, no Apple Log or ProRes. Video pixel formats may read empty because the probe never starts a second video session. If anything differs, the JSON tells us exactly what to adapt.")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(BatTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -238,7 +238,7 @@ struct ProbeView: View {
 
             detailLine("RAW PIXEL FORMATS", device.rawPixelFormats.isEmpty ? "—" : device.rawPixelFormats.joined(separator: ", "))
             detailLine("PHOTO CODECS", device.photoCodecTypes.isEmpty ? "—" : device.photoCodecTypes.joined(separator: ", "))
-            detailLine("VIDEO PIXEL FORMATS", device.videoPixelFormats.isEmpty ? "not populated before session start" : device.videoPixelFormats.joined(separator: ", "))
+            detailLine("VIDEO PIXEL FORMATS", device.videoPixelFormats.isEmpty ? "not negotiated in probe (empty before video runs)" : device.videoPixelFormats.joined(separator: ", "))
             detailLine("ACTIVE MAX ZOOM", String(format: "%.1f×", device.activeMaxZoomFactor))
             detailLine("FLASH / TORCH", "\(device.hasFlash ? "flash" : "no flash") · \(device.hasTorch ? "torch" : "no torch")")
 
